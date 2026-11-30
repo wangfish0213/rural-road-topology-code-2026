@@ -93,6 +93,27 @@ def manifest_rows(name: str) -> int:
         return sum(1 for _ in csv.DictReader(f))
 
 
+def break_flips(before: str, after: str) -> dict:
+    """Count tiles whose breakage rate falls, rises or stays the same.
+
+    Both runs must have been scored on the same tiles; the check below refuses to
+    compare otherwise, because a silent mismatch would make the counts meaningless.
+    """
+    def load(name: str) -> dict:
+        p = RUNS / name / "eval" / "per_image.csv"
+        with open(p, encoding="utf-8-sig", newline="") as f:
+            return {r["name"]: float(r["breakage_rate"]) for r in csv.DictReader(f)}
+
+    a, b = load(before), load(after)
+    shared = sorted(set(a) & set(b))
+    if not shared:
+        raise SystemExit(f"{before} and {after} share no evaluated tiles")
+    up = sum(1 for k in shared if b[k] < a[k] - 1e-9)
+    dn = sum(1 for k in shared if b[k] > a[k] + 1e-9)
+    return {"improved": up, "worsened": dn, "same": len(shared) - up - dn,
+            "total": len(shared)}
+
+
 def fmt(v, digits: int = 3) -> str:
     if v is None:
         return "—"
@@ -196,27 +217,43 @@ def metric_row(label: str, d: dict, cols=MAIN_COLS) -> list[str]:
 
 
 def build_table2():
+    # The clDice arm is an optional extra: it shares the U-Net backbone, data and
+    # schedule and differs only in the loss, so it belongs next to U-Net in E1b.
+    # It is emitted ONLY when its evaluation exists AND a reviewer has signed it
+    # off with runs/e1_unet_cldice/include_in_paper.flag. The 2026-11-30 run is
+    # deliberately excluded: this loss composition collapsed to over-thick masks
+    # (CC ratio 7.5 vs ~50 in the reference), so it is not a fair baseline.
+    has_cld = ((RUNS / "e1_unet_cldice" / "eval" / "summary.csv").is_file()
+               and (RUNS / "e1_unet_cldice" / "include_in_paper.flag").is_file())
     names = [
         ("E1a  WHU Road 2 m $\\rightarrow$ WHU-RRoad", [
             ("U-Net", "e1a_unet"), ("DeepLabv3-MV3", "e1a_deeplab_mv3"),
             ("LR-ASPP-MV3", "e1a_lraspp_mv3")]),
         ("E1b  WHU Road 1 m $\\rightarrow$ WHU-RRoad", [
-            ("U-Net", "e1_unet"), ("DeepLabv3-MV3", "e1_deeplab_mv3"),
+            ("U-Net", "e1_unet"),
+            *([("U-Net + clDice", "e1_unet_cldice")] if has_cld else []),
+            ("DeepLabv3-MV3", "e1_deeplab_mv3"),
             ("LR-ASPP-MV3", "e1_lraspp_mv3")]),
     ]
     rows = []
     for group, items in names:
         rows.append([f"\\multicolumn{{{len(MAIN_COLS) + 1}}}{{l}}{{\\textit{{{group}}}}}"])
         for lab, n in items:
+            if not (RUNS / n / "eval" / "summary.csv").is_file():
+                print(f"  skip {lab}: {n}/eval/summary.csv missing")
+                continue
             rows.append(metric_row("  " + lab, summary_of(n)))
     hdr = ["Model"] + [h for _, h, _ in MAIN_COLS]
+    foot = (f"All rows are means over the same {n_images('e1_unet'):,} non-empty "
+            "WHU-RRoad test tiles; CC ratio is the number of predicted connected "
+            "components divided by the number of ground-truth components.")
+    if has_cld:
+        foot += (" The clDice row uses the same backbone, training data and schedule "
+                 "as U-Net and differs only in the loss~\\citep{shit2021cldice}.")
     write_table("table2_cross_domain",
                 "Cross-domain baselines: models trained on urban / peri-urban WHU Road "
                 "and evaluated on rural WHU-RRoad without fine-tuning.",
-                "tab:crossdomain", hdr, rows,
-                f"All rows are means over the same {n_images('e1_unet'):,} non-empty "
-                "WHU-RRoad test tiles; CC ratio is the number of predicted connected "
-                "components divided by the number of ground-truth components.",
+                "tab:crossdomain", hdr, rows, foot,
                 "Means over the same non-empty WHU-RRoad test tiles; CC ratio = predicted "
                 "connected components / ground-truth components.")
 
@@ -325,6 +362,10 @@ def build_table6():
 
 
 # ------------------------------------------------------------- prose macros
+E1A_RUNS = ["e1a_unet", "e1a_deeplab_mv3", "e1a_lraspp_mv3"]
+E1B_RUNS = ["e1_unet", "e1_deeplab_mv3", "e1_lraspp_mv3"]
+
+
 def build_key_numbers():
     s = {n: summary_of(n) for n in [
         "e1a_unet", "e1a_deeplab_mv3", "e1a_lraspp_mv3",
@@ -348,6 +389,8 @@ def build_key_numbers():
     rel_iou = (s["e1_deeplab_mv3"]["iou"] / s["e1_unet"]["iou"] - 1.0) * 100.0
     rel_cc = (s["m2_corrected"]["cc_ratio"] / s["m1_ori_e1b"]["cc_ratio"] - 1.0) * 100.0
     rel_false = (s["m2_corrected"]["false_conn"] / s["m1_ori_e1b"]["false_conn"] - 1.0) * 100.0
+    # How many tiles the correction actually changes, in which direction.
+    flips = break_flips("m1_ori_e1b", "m2_corrected")
 
     vals = {
         "NEvalTiles": (n_images("m2_corrected"), 0),
@@ -364,6 +407,20 @@ def build_key_numbers():
         "ConnEoneDeepLab": (s["e1_deeplab_mv3"]["connectivity"], 3),
         "APLSEoneaUNet": (s["e1a_unet"]["apls"], 3),
         "APLSEoneaDeepLab": (s["e1a_deeplab_mv3"]["apls"], 3),
+        "APLSEoneaLraspp": (s["e1a_lraspp_mv3"]["apls"], 3),
+        "APLSEoneLraspp": (s["e1_lraspp_mv3"]["apls"], 3),
+        "IoUEoneLraspp": (s["e1_lraspp_mv3"]["iou"], 3),
+        # Ranges over the three backbones of each arm, so that a sentence such as
+        # "APLS stays between A and B" can never drift out of step with the table
+        # when a row is re-run.
+        "APLSMinEonea": (min(s[n]["apls"] for n in E1A_RUNS), 3),
+        "APLSMaxEonea": (max(s[n]["apls"] for n in E1A_RUNS), 3),
+        "IoUMinEonea": (min(s[n]["iou"] for n in E1A_RUNS), 3),
+        "IoUMaxEonea": (max(s[n]["iou"] for n in E1A_RUNS), 3),
+        "APLSMinEone": (min(s[n]["apls"] for n in E1B_RUNS), 3),
+        "APLSMaxEone": (max(s[n]["apls"] for n in E1B_RUNS), 3),
+        "IoUMinEone": (min(s[n]["iou"] for n in E1B_RUNS), 3),
+        "IoUMaxEone": (max(s[n]["iou"] for n in E1B_RUNS), 3),
         "IoUEtwoUNet": (s["e2_unet"]["iou"], 3),
         "APLSEtwoUNet": (s["e2_unet"]["apls"], 3),
         "IoUEtwoDeepLab": (s["e2_deeplab_mv3"]["iou"], 3),
@@ -380,6 +437,9 @@ def build_key_numbers():
         "FalseConnMtwo": (s["m2_corrected"]["false_conn"], 4),
         "BreakMone": (s["m1_ori_e1b"]["breakage"], 4),
         "BreakMtwo": (s["m2_corrected"]["breakage"], 4),
+        "NBreakImproved": (flips["improved"], 0),
+        "NBreakWorsened": (flips["worsened"], 0),
+        "NBreakSame": (flips["same"], 0),
         "DeltaAPLSMone": (rel_apls, 1),
         "DeltaIoUEone": (rel_iou, 1),
         "DeltaCcMtwo": (rel_cc, 1),
@@ -407,6 +467,19 @@ def build_key_numbers():
         "GainPass": (total_pass, 0),
         "GainLabels": (len(verdicts), 0),
     }
+    # clDice 对照臂是可选产物：评测存在且带 include_in_paper.flag 时才生成这些宏。
+    cld_path = RUNS / "e1_unet_cldice" / "eval" / "summary.csv"
+    if (cld_path.is_file()
+            and (RUNS / "e1_unet_cldice" / "include_in_paper.flag").is_file()):
+        cld = read_summary(cld_path)
+        vals.update({
+            "IoUCld": (cld["iou"], 3),
+            "LineFCld": (cld["line_f1"], 3),
+            "APLSCld": (cld["apls"], 3),
+            "ConnCld": (cld["connectivity"], 3),
+            "BreakCld": (cld["breakage"], 4),
+            "CcRatioCld": (cld["cc_ratio"], 2),
+        })
     # Component-attribution figures come from the attribution product only.
     cc_json = RUNS / "cc_analysis" / "summary.json"
     if not cc_json.is_file():
@@ -514,6 +587,11 @@ def build_key_numbers():
     for name, (v, dg) in vals.items():
         safe = name.replace(" ", "")
         sval = fmt(v, dg)
+        # Counts of four digits or more get thousands separators, matching the
+        # tables. Decimals and small integers are untouched, so no result value
+        # changes -- only how it is written in running text.
+        if dg == 0 and isinstance(v, int) and abs(v) >= 1000:
+            sval = f"{v:,}"
         tex.append(f"\\newcommand{{\\{safe}}}{{{sval}}}")
         md.append(f"| `\\{safe}` | {sval} |")
         dump[safe] = v

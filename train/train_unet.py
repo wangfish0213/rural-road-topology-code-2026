@@ -18,6 +18,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from cldice import CLDiceLoss
 from unet import BCEDiceLoss, RoadTile, UNet, pixel_scores
 
 
@@ -47,6 +48,12 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="../runs/unet_smoke")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", action="store_true", help="从 last.pt 继续训练（含优化器与调度器状态）")
+    ap.add_argument("--loss", choices=("bce_dice", "cldice"), default="bce_dice",
+                    help="bce_dice = 默认损失；cldice = 拓扑感知损失对照，见 train/cldice.py")
+    ap.add_argument("--cld-weight", type=float, default=0.5, help="clDice 项权重，仅 --loss cldice 生效")
+    ap.add_argument("--cld-iters", type=int, default=3, help="软骨架迭代次数，原文默认 3")
+    ap.add_argument("--cld-batch-sum", action="store_true",
+                    help="按原文在整个 batch 上求和；默认按样本平均（batch=4 时差异 <1%%）")
     args = ap.parse_args(argv)
 
     set_seed(args.seed)
@@ -74,7 +81,15 @@ def main(argv=None) -> int:
     n_param = sum(p.numel() for p in model.parameters()) / 1e6
     print(f"模型参数量 {n_param:.2f} M")
 
-    crit = BCEDiceLoss(pos_weight=args.pos_weight).to(dev)
+    if args.loss == "cldice":
+        crit = CLDiceLoss(pos_weight=args.pos_weight, cld_w=args.cld_weight,
+                          iters=args.cld_iters,
+                          per_sample=not args.cld_batch_sum).to(dev)
+        print(f"损失：clDice = BCE + Dice + {args.cld_weight}*(1-clDice)，"
+              f"骨架迭代 {args.cld_iters}，"
+              f"{'batch 求和' if args.cld_batch_sum else '按样本平均'}")
+    else:
+        crit = BCEDiceLoss(pos_weight=args.pos_weight).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     steps_per_epoch = len(dl_tr) if not args.max_iters else min(args.max_iters, len(dl_tr))
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.epochs * steps_per_epoch))
@@ -89,6 +104,11 @@ def main(argv=None) -> int:
     last_path = os.path.join(args.out, "last.pt")
     if args.resume and os.path.exists(last_path):
         ck = torch.load(last_path, map_location=dev, weights_only=False)
+        prev_loss = ck.get("args", {}).get("loss", "bce_dice")
+        if prev_loss != args.loss:
+            raise SystemExit(
+                f"续训冲突：{last_path} 是用 --loss {prev_loss} 训出来的，当前为 {args.loss}。"
+                "换一个 --out 目录，或把 --loss 改回一致的值，不要混训。")
         model.load_state_dict(ck["model"])
         if "optim" in ck:
             opt.load_state_dict(ck["optim"])

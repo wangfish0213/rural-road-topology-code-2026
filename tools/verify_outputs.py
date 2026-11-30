@@ -26,6 +26,40 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 
 
+def _png_stats(path: str):
+    """Minimal PNG reader using the standard library only, for environments
+    without Pillow. Returns (width, height, compressed_Idat_bytes) or None.
+
+    A flat-colour PNG compresses almost to nothing, so the ratio of IDAT bytes
+    to pixel count is a serviceable stand-in for the PIL stddev test."""
+    with open(path, "rb") as f:
+        if f.read(8) != b"\x89PNG\r\n\x1a\n":
+            return None
+        w = h = None
+        idat = 0
+        while True:
+            head = f.read(8)
+            if len(head) < 8:
+                break
+            ln = int.from_bytes(head[:4], "big")
+            typ = head[4:8]
+            if typ == b"IHDR":
+                data = f.read(ln)
+                if len(data) < 8:
+                    return None
+                w = int.from_bytes(data[0:4], "big")
+                h = int.from_bytes(data[4:8], "big")
+                f.seek(4, 1)                       # CRC
+            elif typ == b"IDAT":
+                idat += ln
+                f.seek(ln + 4, 1)
+            elif typ == b"IEND":
+                break
+            else:
+                f.seek(ln + 4, 1)
+    return None if (w is None or h is None) else (w, h, idat)
+
+
 def check(path: str) -> tuple[bool, str]:
     if not os.path.isfile(path):
         return False, "文件不存在"
@@ -35,7 +69,22 @@ def check(path: str) -> tuple[bool, str]:
     ext = os.path.splitext(path)[1].lower()
     try:
         if ext in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"):
-            from PIL import Image, ImageStat
+            try:
+                from PIL import Image, ImageStat
+            except ImportError:                    # Pillow not installed
+                if ext != ".png":
+                    return False, "缺 Pillow，无法校验该格式"
+                st = _png_stats(path)
+                if st is None:
+                    return False, "PNG 头无法解析（文件可能损坏）"
+                w, h, idat = st
+                if min(w, h) < 16:
+                    return False, f"尺寸过小 {w}x{h}"
+                ratio = idat / (w * h)
+                if ratio < 0.02:
+                    return False, f"疑似纯色图（IDAT/px={ratio:.4f}）"
+                return True, (f"OK {w}x{h}, {size:,} B, IDAT/px={ratio:.3f} "
+                              f"[降级校验：无 Pillow]")
             with Image.open(path) as im:
                 im.load()
                 w, h = im.size

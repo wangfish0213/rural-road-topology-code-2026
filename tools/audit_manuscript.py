@@ -26,10 +26,29 @@ KEYS = (MS / "tables" / "key_numbers.tex").read_text(encoding="utf-8")
 BIB = (MS / "references.bib").read_text(encoding="utf-8")
 NUMBERS = json.loads((MS / "tables" / "numbers.json").read_text(encoding="utf-8"))
 
-defined = set(re.findall(r"\\newcommand\{\\(\w+)\}", KEYS))
+# Macros come from three generated files: key_numbers.tex (result values, owned
+# by build_manuscript_tables.py and mirrored in numbers.json),
+# efficiency_numbers.tex (component sizes, owned by measure_efficiency.py and
+# recorded in runs/efficiency.json), and subset_check.tex (statistics of the
+# bounded evaluation set, owned by check_subset_representativeness.py and derived
+# from ground-truth masks, so it has no counterpart in numbers.json).
+# All three count as defined; only the first is checked against numbers.json.
+EFF_PATH = MS / "tables" / "efficiency_numbers.tex"
+EFF = EFF_PATH.read_text(encoding="utf-8") if EFF_PATH.is_file() else ""
+SUB_PATH = MS / "tables" / "subset_check.tex"
+SUB = SUB_PATH.read_text(encoding="utf-8") if SUB_PATH.is_file() else ""
+# Paired per-tile tests (owned by tools/paired_tests.py) emit \PT... macros;
+# they are statistics of per-tile deltas, so numbers.json carries no counterpart.
+PT_PATH = MS / "tables" / "paired_tests.tex"
+PT = PT_PATH.read_text(encoding="utf-8") if PT_PATH.is_file() else ""
+key_defined = set(re.findall(r"\\newcommand\{\\(\w+)\}", KEYS))
+defined = (key_defined
+           | set(re.findall(r"\\newcommand\{\\(\w+)\}", EFF))
+           | set(re.findall(r"\\newcommand\{\\(\w+)\}", SUB))
+           | set(re.findall(r"\\newcommand\{\\(\w+)\}", PT)))
 # Standard LaTeX/math commands with an initial capital are not numeric macros.
 STANDARD = {"Delta", "LaTeX", "TeX", "Gamma", "Theta", "Phi", "Omega",
-            "mathrm", "mathcal", "text", "Rightarrow", "ldots"}
+            "mathrm", "mathcal", "text", "Rightarrow", "ldots", "S"}
 used = set(re.findall(r"\\([A-Z][A-Za-z]*)", TEX)) - STANDARD
 missing_macros = sorted(used - defined)
 
@@ -51,7 +70,7 @@ input_paths = [p if p.endswith(".tex") else p + ".tex" for p in inputs]
 missing_inputs = [p for p in input_paths if not (MS / p).is_file()
                   or (MS / p).stat().st_size == 0]
 
-unresolved = sorted(m for m in used & defined if m not in NUMBERS)
+unresolved = sorted(m for m in used & key_defined if m not in NUMBERS)
 
 lines = [
     "Manuscript provenance audit",

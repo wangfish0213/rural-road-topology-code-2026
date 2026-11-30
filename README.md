@@ -25,7 +25,7 @@ eval/         metrics and batch evaluation
 manifests/    CSV indexes of the tiles used in each experiment
 runs/         evaluation outputs (summary.csv, per_image.csv, config.json) per run
 weights/      trained checkpoints for the core models (see below)
-docs/         command-line reference for all 40 scripts
+docs/         command-line reference for all 46 scripts
 ```
 
 ## Trained checkpoints
@@ -79,6 +79,9 @@ they must be binarised with `> 0`, not with a 127 threshold.
 
 ```
 python tools/build_manuscript_tables.py     # writes manuscript/tables/*.tex, numbers.json
+python tools/paired_tests.py                # per-tile paired tests -> tables/paired_tests.tex
+python tools/check_subset_representativeness.py   # KS check of the bounded evaluation set
+python tools/measure_efficiency.py          # parameters and FLOPs -> efficiency_numbers.tex
 python tools/audit_manuscript.py            # provenance audit; must print RESULT: PASS
 python tools/wordcount.py                   # word count against the journal limit
 ```
@@ -132,7 +135,29 @@ The gain criterion was fixed in code (`tools/e4_gain_criteria.py`) *before* the
 experiments were run: a minimum improvement of 0.005 in APLS or building IoU, a
 paired *t*-test with Bonferroni correction, and a coverage-matched control. None of
 the 29 candidate working points passed, which is why the consistency prior is
-reported as a preliminary experiment and not as a contribution.
+reported as a negative result and not as a contribution.
+
+### 5. Multiple seeds
+
+Every published configuration is a single training run, so the paper reports
+per-tile paired tests (which measure consistency *across tiles*) and says
+explicitly that it has no estimate of *across-seed* variance. To measure that,
+`tools/run_seeds.py` re-runs the chain under further seeds without touching the
+published runs:
+
+```
+# two extra seeds of the M1 chain, with the M2 correction re-trained per seed
+python tools/run_seeds.py --configs m1 --seeds 1 2 --m2
+
+# what would run, without running it
+python tools/run_seeds.py --configs m1 --seeds 1 2 --m2 --dry-run
+```
+
+Outputs go to `runs/seeds/<config>_s<seed>/{pred,eval,pred_m2,eval_m2}` and progress
+to `runs/seeds/status.json`; every stage is skipped when its product already exists,
+so the job resumes after an interruption. The correction thresholds are re-calibrated
+on each seed's own validation split rather than copied from seed 0, so the spread
+measures the pipeline and not just the seed.
 
 ## Verification
 

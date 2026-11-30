@@ -380,11 +380,13 @@ def cmd_build(args) -> int:
 # ------------------------------------------------------------------ train
 
 def cmd_train(args) -> int:
-    torch.manual_seed(SEED)
+    seed = getattr(args, "seed", SEED)
+    torch.manual_seed(seed)
+    random.seed(seed)
     dev = torch.device("cpu" if args.device == "cpu" else
                        ("cuda" if torch.cuda.is_available() else "cpu"))
     os.makedirs(args.out, exist_ok=True)
-    log = {"device": str(dev), "epochs": args.epochs, "seed": SEED, "tasks": {}}
+    log = {"device": str(dev), "epochs": args.epochs, "seed": seed, "tasks": {}}
 
     # 精度红线：补连不许乱连，删除不许误删（69% 以上候选本就该删，必须靠语义区分）
     targets = {"link": 0.60, "delete": 0.90}
@@ -550,6 +552,8 @@ def main(argv=None) -> int:
     t.add_argument("--lr", type=float, default=2e-3)
     t.add_argument("--batch", type=int, default=256)
     t.add_argument("--device", default="cpu")
+    t.add_argument("--seed", type=int, default=SEED,
+                   help="训练随机种子；多 seed 复现时用它覆盖常量 SEED")
     t.set_defaults(func=cmd_train)
 
     a = sub.add_parser("apply")

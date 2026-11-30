@@ -40,6 +40,12 @@ Generate all manuscript tables and number macros from evaluation products.
 
 Library module (no command-line options).
 
+## `tools/check_subset_representativeness.py`
+
+有界评测集的代表性检验：只读真值掩膜，分层抽样比较「已评测的前缀瓦片」与「未评测尾部」在道路像元占比、骨架长度上的分布（KS 检验），输出 `manuscript/tables/subset_check.tex`。
+
+Options: `--manifest`, `--split`, `--sample`, `--skel-sample`, `--seed`, `--out`
+
 ## `tools/collect_results.py`
 
 汇总所有实验的评测结果，生成一张可直接贴进论文的对比表。
@@ -124,11 +130,29 @@ Options: `--root`, `--out`, `--n`, `--cell`, `--images-suffix`, `--masks-suffix`
 
 Options: `--manifest`, `--ratio`, `--seed`, `--prefix`
 
+## `tools/measure_efficiency.py`
+
+参数量与 FLOPs 统计（256×256 输入，`torch.utils.flop_counter`），输出 `efficiency_numbers.tex` 与 `efficiency.json`。**刻意不报时延**：同一模型在本机重复测得的单张耗时抖动达 60%，不足以支撑结论。
+
+Options: `--size`, `--repeat`, `--threads`, `--out-json`
+
+## `tools/paired_tests.py`
+
+逐瓦片配对 *t* 检验与 Cohen's $d_z$，回答「差别在同一批测试瓦片上是否一致」。它测的是瓦片间一致性，不是跨训练种子的可复现性（后者见 `tools/run_seeds.py`）。输出 `manuscript/tables/paired_tests.tex`。
+
+无命令行参数，直接 `python tools/paired_tests.py`。
+
 ## `tools/plot_cc_figs.py`
 
 任务 2 配图：把"孤立（未匹配）分量"可视化 + 归因统计图。
 
 Options: `--data`, `--out`
+
+## `tools/run_seeds.py`
+
+按随机种子重跑主链（train → predict → eval，可选串上 M2 纠错链），逐阶段检测已有产物并跳过，因此可中断续跑；进度写入 `runs/seeds/status.json`。
+
+Options: `--configs`, `--seeds`, `--epochs`, `--limit-train`, `--limit-eval`, `--workers`, `--device`, `--m2`, `--smoke`, `--dry-run`
 
 ## `tools/summarize_e4.py`
 
@@ -142,6 +166,12 @@ M2 结果汇总：所有数字只读脚本产物（eval/summary.csv、train_log.
 
 Library module (no command-line options).
 
+## `tools/test_cldice.py`
+
+clDice 损失的数值自测（14 项）：5 px 直条的骨架是否落在中心列、完美预测是否得 0.9988、全背景是否得 0.0235、`cld_w=0` 时是否与 `BCEDiceLoss` 数值一致。
+
+Options: `--size`, `--batch`, `--device`, `--bench`
+
 ## `tools/verify_outputs.py`
 
 产出回读校验器（保险①）：确认脚本声称生成的文件真的落盘且内容完整。
@@ -151,6 +181,12 @@ Options: `--files`, `--spec`, `--out`
 ## `tools/wordcount.py`
 
 Count the words that Elsevier counts for Computers & Geosciences.
+
+Library module (no command-line options).
+
+## `train/cldice.py`
+
+clDice 拓扑损失（Shit *et al.*, CVPR 2021）的实现，供 `train/train_unet.py --loss cldice` 使用。与原文的两处差异写在文件头：按样本平均而非整批求和、拓扑项取半权重。该损失在本项目中的实验结果**未写入论文**：在稀疏路网上它把路网糊成厚掩膜（预测连通分量比 7.5，真值约 50），不作为基线报告。
 
 Library module (no command-line options).
 
