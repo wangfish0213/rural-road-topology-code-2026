@@ -2,14 +2,16 @@
 
 Code and evaluation artefacts for the manuscript
 
-> **Urban-to-Rural Road Centerline Extraction via Topology-Aware Learning and
-> Graph-Node Semantic Link Correction**
+> **Urban-to-Rural Road Centerline Extraction via Orientation Supervision and
+> Endpoint Linking**
 
 The pipeline segments roads from high-resolution imagery, converts the mask into a
-graph, and corrects that graph at two levels: an orientation field regressed jointly
-with the mask suppresses skeleton spurs, and a learned discriminator links endpoints
-that belong to *different* connected components, followed by a deterministic
-size-aware pruning rule for isolated components of at most 64 pixels.
+graph, and corrects that graph at two levels. An orientation field regressed jointly
+with the mask gives skeletonisation the local tangent it lacks; a learned
+discriminator then links endpoints that belong to *different* connected components,
+followed by a deterministic size-aware pruning rule for isolated components of at
+most 64 pixels. Branch-level spur trimming is analysed in the ablation but is *not*
+part of the pipeline.
 
 This repository is self-contained for **reproducing every table, every number and
 every macro in the manuscript**. It does not redistribute the third-party imagery

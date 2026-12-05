@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite the article listed below."
-title: "Urban-to-Rural Road Centerline Extraction via Topology-Aware Learning and Graph-Node Semantic Link Correction"
+title: "Urban-to-Rural Road Centerline Extraction via Orientation Supervision and Endpoint Linking"
 type: software
 license: MIT
 repository-code: "https://github.com/wangfish0213/rural-road-topology-code-2026"
